@@ -1,0 +1,150 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  SUPER_ADMIN
+  SCHOOL_ADMIN
+  STUDENT
+  PARENT
+  MENTOR
+  PSYCHOLOGIST
+}
+
+enum ReportStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum AppointmentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+  RESCHEDULED
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  role         Role
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  student      Student?
+  parent       Parent?
+  mentor       Mentor?
+  psychologist Psychologist?
+  schoolAdmin  SchoolAdmin?
+  auditLogs    AuditLog[]
+  notifications Notification[]
+}
+
+model Student {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id])
+  schoolId  String
+  classId   String
+  parents   ParentStudent[]
+  reports   Report[]
+  appointments Appointment[]
+}
+
+model Parent {
+  id     String   @id @default(uuid())
+  userId String   @unique
+  user   User     @relation(fields: [userId], references: [id])
+  students ParentStudent[]
+}
+
+model ParentStudent {
+  parentId  String
+  studentId String
+  parent    Parent  @relation(fields: [parentId], references: [id])
+  student   Student @relation(fields: [studentId], references: [id])
+  @@id([parentId, studentId])
+}
+
+model Mentor {
+  id     String   @id @default(uuid())
+  userId String   @unique
+  user   User     @relation(fields: [userId], references: [id])
+  specialization String?
+}
+
+model Psychologist {
+  id     String   @id @default(uuid())
+  userId String   @unique
+  user   User     @relation(fields: [userId], references: [id])
+  licenseNumber String?
+  assignments   ReportAssignment[]
+}
+
+model SchoolAdmin {
+  id       String   @id @default(uuid())
+  userId   String   @unique
+  user     User     @relation(fields: [userId], references: [id])
+  schoolId String
+}
+
+model Report {
+  id          String       @id @default(uuid())
+  studentId   String
+  student     Student      @relation(fields: [studentId], references: [id])
+  type        String       // Bullying, Harassment, Help Request, Incident
+  content     String       // To be encrypted at rest
+  status      ReportStatus @default(OPEN)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  assignments ReportAssignment[]
+}
+
+model ReportAssignment {
+  id             String       @id @default(uuid())
+  reportId       String
+  psychologistId String
+  report         Report       @relation(fields: [reportId], references: [id])
+  psychologist   Psychologist @relation(fields: [psychologistId], references: [id])
+  assignedAt     DateTime     @default(now())
+}
+
+model Appointment {
+  id          String            @id @default(uuid())
+  studentId   String
+  student     Student           @relation(fields: [studentId], references: [id])
+  date        DateTime
+  status      AppointmentStatus @default(PENDING)
+  reason      String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  action    String
+  resource  String
+  payload   Json?
+  ipAddress String?
+  timestamp DateTime @default(now())
+}
