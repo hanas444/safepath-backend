@@ -10,11 +10,17 @@ export const createReportSchema = z.object({
 
 export class ReportService {
   async createReport(studentId: string, data: z.infer<typeof createReportSchema>) {
+    const student = await prisma.student.findUnique({ where: { id: studentId } });
+    if (!student) {
+      throw new Error('Student profile not found');
+    }
+
     const encryptedContent = encrypt(data.content);
     
     return prisma.report.create({
       data: {
         studentId,
+        schoolId: student.schoolId,
         type: data.type,
         content: encryptedContent,
       },
@@ -36,9 +42,18 @@ export class ReportService {
       });
     }
 
-    // Admins see all
+    if (role === Role.SCHOOL_ADMIN) {
+      const admin = await prisma.schoolAdmin.findUnique({ where: { userId } });
+      if (!admin) throw new Error('School admin profile not found');
+      return prisma.report.findMany({
+        where: { schoolId: admin.schoolId },
+        include: { student: { include: { user: { select: { email: true, firstName: true, lastName: true } } } } },
+      });
+    }
+
+    // Super admins see all
     return prisma.report.findMany({
-      include: { student: { include: { user: { select: { email: true } } } } },
+      include: { student: { include: { user: { select: { email: true, firstName: true, lastName: true } } } } },
     });
   }
 
@@ -52,8 +67,9 @@ export class ReportService {
 
     // Access check
     const isOwner = role === Role.STUDENT && report.student.userId === userId;
-    const isAssigned = role === Role.PSYCHOLOGIST && report.assignments.some(a => a.psychologistId === userId); // Note: psych PK vs User ID check
-    const isAdmin = role === Role.SUPER_ADMIN || role === Role.SCHOOL_ADMIN;
+  const psychologist = role === Role.PSYCHOLOGIST ? await prisma.psychologist.findUnique({ where: { userId } }) : null;
+  const isAssigned = Boolean(psychologist && report.assignments.some((a) => a.psychologistId === psychologist.id));
+  const isAdmin = role === Role.SUPER_ADMIN || (role === Role.SCHOOL_ADMIN && (await prisma.schoolAdmin.findUnique({ where: { userId } }))?.schoolId === report.schoolId);
 
     if (!isOwner && !isAssigned && !isAdmin) {
       throw new Error('Access denied');
@@ -65,11 +81,12 @@ export class ReportService {
     };
   }
 
-  async assignReport(reportId: string, psychologistId: string) {
+  async assignReport(reportId: string, psychologistId: string, assignedByUserId?: string) {
     return prisma.reportAssignment.create({
       data: {
         reportId,
         psychologistId,
+        assignedByUserId,
       },
     });
   }

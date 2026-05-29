@@ -15,6 +15,18 @@ enum Role {
   PSYCHOLOGIST
 }
 
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  SUSPENDED
+}
+
+enum AuthTokenPurpose {
+  REFRESH
+  PASSWORD_RESET
+  ACTIVATION
+}
+
 enum ReportStatus {
   OPEN
   IN_PROGRESS
@@ -30,121 +42,232 @@ enum AppointmentStatus {
   RESCHEDULED
 }
 
-model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
-  role         Role
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+model School {
+  id            String          @id @default(uuid())
+  name          String
+  code          String          @unique
+  isActive      Boolean         @default(true)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
 
-  student      Student?
-  parent       Parent?
-  mentor       Mentor?
-  psychologist Psychologist?
-  schoolAdmin  SchoolAdmin?
-  auditLogs    AuditLog[]
-  notifications Notification[]
+  classes       SchoolClass[]
+  students      Student[]
+  schoolAdmins  SchoolAdmin[]
+  mentors       Mentor[]
+  psychologists Psychologist[]
+  reports       Report[]
+  appointments  Appointment[]
+
+  @@index([isActive])
+}
+
+model SchoolClass {
+  id              String   @id @default(uuid())
+  schoolId        String
+  school          School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  externalClassId String
+  name            String
+  level           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  students        Student[]
+
+  @@unique([schoolId, externalClassId])
+  @@index([schoolId])
+}
+
+model User {
+  id                String          @id @default(uuid())
+  email             String          @unique
+  firstName         String?
+  lastName          String?
+  passwordHash      String
+  role              Role
+  isActive          Boolean         @default(true)
+  mustChangePassword Boolean         @default(false)
+  passwordChangedAt DateTime?
+  lastLoginAt       DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  student           Student?
+  parent            Parent?
+  mentor            Mentor?
+  psychologist      Psychologist?
+  schoolAdmin       SchoolAdmin?
+  auditLogs         AuditLog[]
+  notifications     Notification[]
+  authTokens        AuthToken[]
+  assignedReports   ReportAssignment[] @relation("ReportAssignedBy")
+  handledAppointments Appointment[] @relation("AppointmentHandledBy")
 }
 
 model Student {
-  id        String   @id @default(uuid())
-  userId    String   @unique
-  user      User     @relation(fields: [userId], references: [id])
-  schoolId  String
-  classId   String
-  parents   ParentStudent[]
-  reports   Report[]
-  appointments Appointment[]
+  id                String         @id @default(uuid())
+  userId            String         @unique
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  schoolId          String
+  school            School         @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  classId           String
+  schoolClass       SchoolClass    @relation(fields: [classId], references: [id], onDelete: Restrict)
+  externalStudentId  String
+  parents           ParentStudent[]
+  reports           Report[]
+  appointments      Appointment[]
+
+  @@unique([schoolId, externalStudentId])
+  @@index([schoolId])
+  @@index([classId])
 }
 
 model Parent {
-  id     String   @id @default(uuid())
-  userId String   @unique
-  user   User     @relation(fields: [userId], references: [id])
+  id       String         @id @default(uuid())
+  userId   String         @unique
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   students ParentStudent[]
 }
 
 model ParentStudent {
   parentId  String
   studentId String
-  parent    Parent  @relation(fields: [parentId], references: [id])
-  student   Student @relation(fields: [studentId], references: [id])
+  parent    Parent  @relation(fields: [parentId], references: [id], onDelete: Cascade)
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
   @@id([parentId, studentId])
+  @@index([studentId])
 }
 
 model Mentor {
-  id     String   @id @default(uuid())
-  userId String   @unique
-  user   User     @relation(fields: [userId], references: [id])
-  specialization String?
+  id                  String             @id @default(uuid())
+  userId              String             @unique
+  user                User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  schoolId            String?
+  school              School?            @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  specialization      String?
+  verificationStatus  VerificationStatus  @default(PENDING)
+  verifiedAt          DateTime?
+
+  @@index([schoolId])
+  @@index([verificationStatus])
 }
 
 model Psychologist {
-  id     String   @id @default(uuid())
-  userId String   @unique
-  user   User     @relation(fields: [userId], references: [id])
-  licenseNumber String?
-  assignments   ReportAssignment[]
+  id                  String             @id @default(uuid())
+  userId              String             @unique
+  user                User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  schoolId            String?
+  school              School?            @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  licenseNumber       String?
+  verificationStatus  VerificationStatus  @default(PENDING)
+  verifiedAt          DateTime?
+  assignments         ReportAssignment[]
+
+  @@index([schoolId])
+  @@index([verificationStatus])
 }
 
 model SchoolAdmin {
-  id       String   @id @default(uuid())
-  userId   String   @unique
-  user     User     @relation(fields: [userId], references: [id])
-  schoolId String
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  schoolId  String
+  school    School   @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+
+  @@index([schoolId])
 }
 
 model Report {
-  id          String       @id @default(uuid())
+  id          String        @id @default(uuid())
   studentId   String
-  student     Student      @relation(fields: [studentId], references: [id])
-  type        String       // Bullying, Harassment, Help Request, Incident
-  content     String       // To be encrypted at rest
-  status      ReportStatus @default(OPEN)
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  student     Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  schoolId    String
+  school      School        @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  type        String
+  content     String
+  status      ReportStatus  @default(OPEN)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
   assignments ReportAssignment[]
+
+  @@index([schoolId, status])
+  @@index([studentId])
 }
 
 model ReportAssignment {
-  id             String       @id @default(uuid())
-  reportId       String
-  psychologistId String
-  report         Report       @relation(fields: [reportId], references: [id])
-  psychologist   Psychologist @relation(fields: [psychologistId], references: [id])
-  assignedAt     DateTime     @default(now())
+  id              String       @id @default(uuid())
+  reportId        String
+  psychologistId  String
+  assignedByUserId String?
+  report          Report       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  psychologist    Psychologist @relation(fields: [psychologistId], references: [id], onDelete: Restrict)
+  assignedBy      User?        @relation("ReportAssignedBy", fields: [assignedByUserId], references: [id], onDelete: SetNull)
+  assignedAt      DateTime     @default(now())
+
+  @@unique([reportId, psychologistId])
+  @@index([psychologistId])
 }
 
 model Appointment {
-  id          String            @id @default(uuid())
-  studentId   String
-  student     Student           @relation(fields: [studentId], references: [id])
-  date        DateTime
-  status      AppointmentStatus @default(PENDING)
-  reason      String?
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  id              String            @id @default(uuid())
+  studentId       String
+  student         Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  schoolId        String
+  school          School            @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  scheduledAt     DateTime
+  status          AppointmentStatus @default(PENDING)
+  reason          String?
+  handledByUserId String?
+  handledBy       User?             @relation("AppointmentHandledBy", fields: [handledByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([schoolId, status])
+  @@index([studentId])
 }
 
 model Notification {
   id        String   @id @default(uuid())
   userId    String
-  user      User     @relation(fields: [userId], references: [id])
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   title     String
   message   String
   isRead    Boolean  @default(false)
   createdAt DateTime @default(now())
+
+  @@index([userId, isRead])
 }
 
 model AuditLog {
-  id        String   @id @default(uuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id])
-  action    String
-  resource  String
-  payload   Json?
-  ipAddress String?
-  timestamp DateTime @default(now())
+  id         String   @id @default(uuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  schoolId   String?
+  action     String
+  resource   String
+  entityType String?
+  entityId   String?
+  payload    Json?
+  ipAddress  String?
+  userAgent  String?
+  timestamp  DateTime @default(now())
+
+  @@index([userId, timestamp])
+  @@index([schoolId, timestamp])
+}
+
+model AuthToken {
+  id         String           @id @default(uuid())
+  userId     String
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose    AuthTokenPurpose
+  tokenHash  String           @unique
+  expiresAt  DateTime
+  usedAt     DateTime?
+  revokedAt  DateTime?
+  metadata   Json?
+  createdAt  DateTime         @default(now())
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
 }

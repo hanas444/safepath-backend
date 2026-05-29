@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 export const studentImportSchema = z.object({
   email: z.string().email(),
-  firstName: z.string(),
-  lastName: z.string(),
+  firstName: z.string().min(1).optional(),
+  lastName: z.string().min(1).optional(),
   studentId: z.string(),
   classId: z.string(),
   schoolId: z.string(),
@@ -12,8 +12,8 @@ export const studentImportSchema = z.object({
 
 export const parentImportSchema = z.object({
   email: z.string().email(),
-  firstName: z.string(),
-  lastName: z.string(),
+  firstName: z.string().min(1).optional(),
+  lastName: z.string().min(1).optional(),
   phoneNumber: z.string().optional(),
 });
 

@@ -1,9 +1,12 @@
 import { parse } from 'csv-parse/sync';
 import * as XLSX from 'xlsx';
 import argon2 from 'argon2';
+import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../shared/prisma.js';
-import { studentImportSchema, parentImportSchema, StudentImportData } from '../../shared/validators/import.validator.js';
-import { Role } from '@prisma/client';
+import { studentImportSchema } from '../../shared/validators/import.validator.js';
+import { AuthTokenPurpose, Role } from '@prisma/client';
+import { hashToken } from '../../core/auth/jwt.utils.js';
 
 export class ImportService {
   async importStudents(buffer: Buffer, fileType: string, schoolId: string) {
@@ -21,6 +24,26 @@ export class ImportService {
       success: 0,
       failed: 0,
       errors: [] as any[],
+      activationTokens: [] as Array<{ email: string; role: Role; token: string }>,
+    };
+
+    const school = await prisma.school.findUnique({ where: { id: schoolId } });
+    if (!school) {
+      throw new Error('School not found');
+    }
+
+    const createActivationToken = async (tx: Prisma.TransactionClient, userId: string) => {
+      const token = crypto.randomBytes(32).toString('hex');
+      await tx.authToken.create({
+        data: {
+          userId,
+          purpose: AuthTokenPurpose.ACTIVATION,
+          tokenHash: hashToken(token),
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
+      });
+
+      return token;
     };
 
     // Process in a transaction for atomicity
@@ -29,48 +52,79 @@ export class ImportService {
         try {
           const validated = studentImportSchema.parse({ ...row, schoolId });
           
-          // Check if user already exists
           const existingUser = await tx.user.findUnique({ where: { email: validated.email } });
-          if (existingUser) {
+          const existingStudent = await tx.student.findFirst({
+            where: {
+              schoolId,
+              externalStudentId: validated.studentId,
+            },
+          });
+
+          if (existingUser || existingStudent) {
             results.failed++;
-            results.errors.push({ email: validated.email, error: 'User already exists' });
+            results.errors.push({ email: validated.email, error: 'Duplicate student record detected' });
             continue;
           }
 
-          // Create User identity
-          const defaultPasswordHash = await argon2.hash('SafePath2026!'); // Should be changed on first login
+          const schoolClass = await tx.schoolClass.upsert({
+            where: {
+              schoolId_externalClassId: {
+                schoolId,
+                externalClassId: validated.classId,
+              },
+            },
+            update: {
+              name: validated.classId,
+            },
+            create: {
+              schoolId,
+              externalClassId: validated.classId,
+              name: validated.classId,
+            },
+          });
+
+          const defaultPassword = crypto.randomBytes(16).toString('hex');
+          const defaultPasswordHash = await argon2.hash(defaultPassword);
           const user = await tx.user.create({
             data: {
               email: validated.email,
+              firstName: validated.firstName,
+              lastName: validated.lastName,
               passwordHash: defaultPasswordHash,
               role: Role.STUDENT,
+              isActive: false,
+              mustChangePassword: true,
             },
           });
 
-          // Create Student profile
-          await tx.student.create({
+          const student = await tx.student.create({
             data: {
               userId: user.id,
               schoolId: validated.schoolId,
-              classId: validated.classId,
-              id: validated.studentId, // Using provided studentId as PK or identifier
+              classId: schoolClass.id,
+              externalStudentId: validated.studentId,
             },
           });
 
-          // Handle Parent link if provided
+          const activationToken = await createActivationToken(tx, user.id);
+          results.activationTokens.push({ email: user.email, role: Role.STUDENT, token: activationToken });
+
           if (validated.parentEmail) {
             let parentUser = await tx.user.findUnique({ where: { email: validated.parentEmail } });
             
             if (!parentUser) {
-                // Auto-create parent user if doesn't exist (Simplified logic)
                 parentUser = await tx.user.create({
                     data: {
                         email: validated.parentEmail,
-                        passwordHash: defaultPasswordHash,
+                        passwordHash: await argon2.hash(crypto.randomBytes(16).toString('hex')),
                         role: Role.PARENT,
+                        isActive: false,
+                        mustChangePassword: true,
                     }
                 });
                 await tx.parent.create({ data: { userId: parentUser.id } });
+                const parentActivationToken = await createActivationToken(tx, parentUser.id);
+                results.activationTokens.push({ email: parentUser.email, role: Role.PARENT, token: parentActivationToken });
             }
 
             const parentProfile = await tx.parent.findUnique({ where: { userId: parentUser.id } });
@@ -79,13 +133,13 @@ export class ImportService {
                     where: {
                         parentId_studentId: {
                             parentId: parentProfile.id,
-                            studentId: validated.studentId
+                    studentId: student.id
                         }
                     },
                     update: {},
                     create: {
                         parentId: parentProfile.id,
-                        studentId: validated.studentId
+                  studentId: student.id
                     }
                 });
             }

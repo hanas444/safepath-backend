@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { verifyAccessToken } from '../core/auth/jwt.utils.js';
 import { Role } from '@prisma/client';
+import { Permission, hasPermission } from '../config/permissions.js';
 
 export interface AuthRequest extends Request {
   user?: {
@@ -36,6 +37,22 @@ export const authorize = (roles: Role[]) => {
     }
 
     if (!roles.includes(req.user.role)) {
+      return res.status(403).json({ message: 'Permission denied' });
+    }
+
+    next();
+  };
+};
+
+export const requirePermission = (...permissions: Permission[]) => {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    const user = req.user;
+
+    if (!user) {
+      return res.status(401).json({ message: 'User not authenticated' });
+    }
+
+    if (!permissions.some((permission) => hasPermission(user.role, permission))) {
       return res.status(403).json({ message: 'Permission denied' });
     }
 

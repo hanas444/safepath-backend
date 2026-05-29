@@ -44,7 +44,7 @@ export class ReportController {
   async assignReport(req: AuthRequest, res: Response) {
     const { reportId, psychologistId } = req.body;
     try {
-      const assignment = await reportService.assignReport(reportId, psychologistId);
+      const assignment = await reportService.assignReport(reportId, psychologistId, req.user?.userId);
       res.status(200).json(assignment);
     } catch (error: any) {
       res.status(500).json({ message: error.message });

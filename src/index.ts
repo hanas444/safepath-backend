@@ -17,12 +17,12 @@ const app = express();
 // Security Middlewares
 app.use(helmet());
 app.use(cors({
-  origin: true, // In production, replace with specific origins
+  origin: config.corsOrigins.length ? config.corsOrigins : true,
   credentials: true,
 }));
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
-app.use(morgan('combined'));
+app.use(morgan(config.nodeEnv === 'production' ? 'combined' : 'dev'));
 
 // Global API Rate Limiting
 app.use(apiRateLimiter);

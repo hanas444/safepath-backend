@@ -18,17 +18,27 @@ export class AppointmentService {
       throw new Error('Cannot request an appointment in the past');
     }
 
+    const student = await prisma.student.findUnique({ where: { id: studentId } });
+    if (!student) {
+      throw new Error('Student profile not found');
+    }
+
     const appointment = await prisma.appointment.create({
       data: {
         studentId,
-        date: appointmentDate,
+        schoolId: student.schoolId,
+        scheduledAt: appointmentDate,
         reason: data.reason,
       },
     });
 
-    // Notify School Admins about the new request
     const admins = await prisma.user.findMany({
-      where: { role: Role.SCHOOL_ADMIN },
+      where: {
+        role: Role.SCHOOL_ADMIN,
+        schoolAdmin: {
+          schoolId: student.schoolId,
+        },
+      },
     });
 
     for (const admin of admins) {
@@ -49,16 +59,25 @@ export class AppointmentService {
       return prisma.appointment.findMany({ where: { studentId: student.id } });
     }
 
-    // Professionals/Admins see all for now (Can be filtered by school later)
+    if (role === Role.SCHOOL_ADMIN) {
+      const admin = await prisma.schoolAdmin.findUnique({ where: { userId } });
+      if (!admin) throw new Error('School admin profile not found');
+
+      return prisma.appointment.findMany({
+        where: { schoolId: admin.schoolId },
+        include: { student: { include: { user: { select: { email: true, firstName: true, lastName: true } } } } },
+      });
+    }
+
     return prisma.appointment.findMany({
-      include: { student: { include: { user: { select: { email: true } } } } },
+      include: { student: { include: { user: { select: { email: true, firstName: true, lastName: true } } } } },
     });
   }
 
   async updateStatus(appointmentId: string, status: AppointmentStatus, userId: string) {
     const appointment = await prisma.appointment.update({
       where: { id: appointmentId },
-      data: { status },
+      data: { status, handledByUserId: userId },
       include: { student: true },
     });
 

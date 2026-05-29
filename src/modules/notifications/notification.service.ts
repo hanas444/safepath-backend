@@ -19,12 +19,18 @@ export class NotificationService {
   }
 
   async markAsRead(notificationId: string, userId: string) {
-    return prisma.notification.update({
-      where: { 
+    const updated = await prisma.notification.updateMany({
+      where: {
         id: notificationId,
-        userId: userId // Ensure user can only mark their own as read
+        userId,
       },
       data: { isRead: true },
     });
+
+    if (updated.count === 0) {
+      throw new Error('Notification not found');
+    }
+
+    return updated;
   }
 }

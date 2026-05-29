@@ -8,13 +8,25 @@ export class UserService {
       where: {
         role,
         isActive,
-        // Complex filtering for schoolId would involve joining with specific profile tables
+        ...(schoolId
+          ? {
+              OR: [
+                { schoolAdmin: { schoolId } },
+                { student: { schoolId } },
+                { mentor: { schoolId } },
+                { psychologist: { schoolId } },
+              ],
+            }
+          : {}),
       },
       select: {
         id: true,
         email: true,
+        firstName: true,
+        lastName: true,
         role: true,
         isActive: true,
+        mustChangePassword: true,
         createdAt: true,
       },
     });

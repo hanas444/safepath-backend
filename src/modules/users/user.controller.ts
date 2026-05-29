@@ -1,15 +1,21 @@
 import { Response } from 'express';
 import { UserService } from './user.service.js';
 import { AuthRequest } from '../../middleware/auth.middleware.js';
+import { prisma } from '../../shared/prisma.js';
 
 const userService = new UserService();
 
 export class UserController {
   async listUsers(req: AuthRequest, res: Response) {
     try {
+      const schoolAdmin = req.user?.role === 'SCHOOL_ADMIN'
+        ? await prisma.schoolAdmin.findUnique({ where: { userId: req.user.userId } })
+        : null;
+
       const filters = {
         role: req.query.role as any,
         isActive: req.query.isActive === 'false' ? false : true,
+        schoolId: schoolAdmin?.schoolId,
       };
 
       const users = await userService.getAllUsers(filters);

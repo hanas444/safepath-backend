@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { ImportService } from './import.service.js';
 import { AuthRequest } from '../../middleware/auth.middleware.js';
+import { prisma } from '../../shared/prisma.js';
 
 const importService = new ImportService();
 
@@ -11,9 +12,11 @@ export class ImportController {
     }
 
     try {
-      // For School Admin, use their own schoolId. For Super Admin, expect it in body.
-      const schoolId = req.user?.role === 'SCHOOL_ADMIN' 
-        ? 'SCHOOL_FROM_CONTEXT' // To be retrieved from SchoolAdmin profile
+      const schoolId = req.user?.role === 'SCHOOL_ADMIN'
+        ? (await prisma.schoolAdmin.findUnique({
+            where: { userId: req.user.userId },
+            select: { schoolId: true },
+          }))?.schoolId
         : req.body.schoolId;
 
       if (!schoolId) {

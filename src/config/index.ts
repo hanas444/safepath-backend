@@ -11,6 +11,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   AES_KEY: z.string(), // For encryption at rest
   REDIS_URL: z.string().optional(),
+  CORS_ORIGINS: z.string().optional(),
 });
 
 const env = envSchema.parse(process.env);
@@ -19,6 +20,9 @@ export const config = {
   port: parseInt(env.PORT, 10),
   databaseUrl: env.DATABASE_URL,
   redisUrl: env.REDIS_URL,
+  corsOrigins: env.CORS_ORIGINS
+    ? env.CORS_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean)
+    : [],
   jwt: {
     accessSecret: env.JWT_ACCESS_SECRET,
     refreshSecret: env.JWT_REFRESH_SECRET,

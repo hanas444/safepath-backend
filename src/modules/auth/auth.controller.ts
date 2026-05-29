@@ -1,7 +1,15 @@
 import { Request, Response } from 'express';
-import { AuthService, loginSchema } from './auth.service.js';
+import { AuthService, activateAccountSchema, loginSchema, refreshSchema, requestPasswordResetSchema, resetPasswordSchema } from './auth.service.js';
 
 const authService = new AuthService();
+
+const refreshCookieOptions = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: 'strict' as const,
+  path: '/',
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+};
 
 export class AuthController {
   async login(req: Request, res: Response) {
@@ -9,13 +17,7 @@ export class AuthController {
       const validatedData = loginSchema.parse(req.body);
       const { user, accessToken, refreshToken } = await authService.login(validatedData);
 
-      // Set refresh token in HttpOnly cookie
-      res.cookie('refreshToken', refreshToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict',
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-      });
+      res.cookie('refreshToken', refreshToken, refreshCookieOptions);
 
       res.status(200).json({
         message: 'Login successful',
@@ -31,10 +33,63 @@ export class AuthController {
     }
   }
 
-  async logout(req: Request, res: Response) {
-    res.clearCookie('refreshToken');
-    res.status(200).json({ message: 'Logged out successfully' });
+  async refresh(req: Request, res: Response) {
+    try {
+      const validatedData = refreshSchema.parse({
+        refreshToken: req.cookies?.refreshToken ?? req.body.refreshToken,
+      });
+
+      const session = await authService.refresh(validatedData.refreshToken);
+      res.cookie('refreshToken', session.refreshToken, refreshCookieOptions);
+
+      res.status(200).json({
+        message: 'Token refreshed successfully',
+        accessToken: session.accessToken,
+        user: session.user,
+      });
+    } catch (error: any) {
+      res.status(401).json({ message: error.message || 'Token refresh failed' });
+    }
   }
 
-  // Refresh token logic would be added here
+  async logout(req: Request, res: Response) {
+    const refreshToken = req.cookies?.refreshToken ?? req.body.refreshToken;
+
+    try {
+      await authService.logout(refreshToken);
+    } finally {
+      res.clearCookie('refreshToken', refreshCookieOptions);
+      res.status(200).json({ message: 'Logged out successfully' });
+    }
+  }
+
+  async forgotPassword(req: Request, res: Response) {
+    try {
+      const validatedData = requestPasswordResetSchema.parse(req.body);
+      const result = await authService.requestPasswordReset(validatedData);
+      res.status(200).json(result);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  }
+
+  async resetPassword(req: Request, res: Response) {
+    try {
+      const validatedData = resetPasswordSchema.parse(req.body);
+      const result = await authService.resetPassword(validatedData);
+      res.status(200).json(result);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  }
+
+  async activateAccount(req: Request, res: Response) {
+    try {
+      const validatedData = activateAccountSchema.parse(req.body);
+      const result = await authService.activateAccount(validatedData);
+      res.status(200).json(result);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  }
 }
