@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { ReportService, createReportSchema } from './report.service.js';
+import { ReportService, createReportSchema, reportStatusSchema } from './report.service.js';
 import { AuthRequest } from '../../middleware/auth.middleware.js';
 import { prisma } from '../../shared/prisma.js';
 
@@ -42,23 +42,24 @@ export class ReportController {
   }
 
   async assignReport(req: AuthRequest, res: Response) {
-    const { reportId, psychologistId } = req.body;
+    const reportId = req.params.id as string;
+    const { psychologistId } = req.body;
     try {
-      const assignment = await reportService.assignReport(reportId, psychologistId, req.user?.userId);
+      const assignment = await reportService.assignReport(reportId, psychologistId, req.user!);
       res.status(200).json(assignment);
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(403).json({ message: error.message });
     }
   }
 
   async updateStatus(req: AuthRequest, res: Response) {
     const id = req.params.id as string;
-    const { status } = req.body;
     try {
-      const report = await reportService.updateStatus(id, status);
+      const status = reportStatusSchema.parse(req.body.status);
+      const report = await reportService.updateStatus(id, status, req.user!);
       res.status(200).json(report);
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(400).json({ message: error.message });
     }
   }
 }

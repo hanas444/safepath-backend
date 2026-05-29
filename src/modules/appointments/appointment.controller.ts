@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { AppointmentService, requestAppointmentSchema } from './appointment.service.js';
+import { AppointmentService, appointmentStatusSchema, requestAppointmentSchema } from './appointment.service.js';
 import { AuthRequest } from '../../middleware/auth.middleware.js';
 import { prisma } from '../../shared/prisma.js';
 
@@ -33,12 +33,12 @@ export class AppointmentController {
 
   async updateStatus(req: AuthRequest, res: Response) {
     const id = req.params.id as string;
-    const { status } = req.body;
     try {
-      const appointment = await appointmentService.updateStatus(id, status, req.user!.userId);
+      const status = appointmentStatusSchema.parse(req.body.status);
+      const appointment = await appointmentService.updateStatus(id, status, req.user!);
       res.status(200).json(appointment);
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(400).json({ message: error.message });
     }
   }
 }

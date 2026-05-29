@@ -9,23 +9,37 @@ export interface TokenPayload {
 }
 
 export const signAccessToken = (payload: TokenPayload): string => {
-  return jwt.sign(payload, config.jwt.accessSecret, {
+  return jwt.sign(payload, config.jwt.accessSecrets[0], {
     expiresIn: config.jwt.accessExpiresIn as SignOptions['expiresIn'],
   });
 };
 
 export const signRefreshToken = (payload: TokenPayload): string => {
-  return jwt.sign(payload, config.jwt.refreshSecret, {
+  return jwt.sign(payload, config.jwt.refreshSecrets[0], {
     expiresIn: config.jwt.refreshExpiresIn as SignOptions['expiresIn'],
   });
 };
 
+const verifyWithAnySecret = (token: string, secrets: string[]): TokenPayload => {
+  let lastError: unknown;
+
+  for (const secret of secrets) {
+    try {
+      return jwt.verify(token, secret) as TokenPayload;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  throw lastError;
+};
+
 export const verifyAccessToken = (token: string): TokenPayload => {
-  return jwt.verify(token, config.jwt.accessSecret) as TokenPayload;
+  return verifyWithAnySecret(token, config.jwt.accessSecrets);
 };
 
 export const verifyRefreshToken = (token: string): TokenPayload => {
-  return jwt.verify(token, config.jwt.refreshSecret) as TokenPayload;
+  return verifyWithAnySecret(token, config.jwt.refreshSecrets);
 };
 
 export const hashToken = (token: string): string => {

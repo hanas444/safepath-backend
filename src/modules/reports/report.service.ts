@@ -2,11 +2,14 @@ import { prisma } from '../../shared/prisma.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { z } from 'zod';
 import { ReportStatus, Role } from '@prisma/client';
+import { TenantService } from '../../shared/services/tenant.service.js';
 
 export const createReportSchema = z.object({
   type: z.string().min(3),
   content: z.string().min(10),
 });
+
+export const reportStatusSchema = z.nativeEnum(ReportStatus);
 
 export class ReportService {
   async createReport(studentId: string, data: z.infer<typeof createReportSchema>) {
@@ -81,17 +84,63 @@ export class ReportService {
     };
   }
 
-  async assignReport(reportId: string, psychologistId: string, assignedByUserId?: string) {
+  async assignReport(reportId: string, psychologistId: string, actor: { userId: string; role: Role }) {
+    const report = await prisma.report.findUnique({ where: { id: reportId }, select: { schoolId: true } });
+    if (!report) {
+      throw new Error('Report not found');
+    }
+
+    if (actor.role === Role.SCHOOL_ADMIN) {
+      const actorSchoolId = await TenantService.requireUserSchoolId(actor.userId, actor.role);
+      if (actorSchoolId !== report.schoolId) {
+        throw new Error('Report not found in your school scope');
+      }
+    }
+
+    const psychologist = await prisma.psychologist.findUnique({
+      where: { id: psychologistId },
+      select: { id: true, schoolId: true },
+    });
+
+    if (!psychologist || psychologist.schoolId !== report.schoolId) {
+      throw new Error('Psychologist not found in report school scope');
+    }
+
     return prisma.reportAssignment.create({
       data: {
         reportId,
+        schoolId: report.schoolId,
         psychologistId,
-        assignedByUserId,
+        assignedByUserId: actor.userId,
       },
     });
   }
 
-  async updateStatus(reportId: string, status: ReportStatus) {
+  async updateStatus(reportId: string, status: ReportStatus, actor: { userId: string; role: Role }) {
+    const report = await prisma.report.findUnique({
+      where: { id: reportId },
+      include: { assignments: true },
+    });
+
+    if (!report) {
+      throw new Error('Report not found');
+    }
+
+    if (actor.role === Role.SCHOOL_ADMIN) {
+      const schoolId = await TenantService.requireUserSchoolId(actor.userId, actor.role);
+      if (schoolId !== report.schoolId) {
+        throw new Error('Report not found in your school scope');
+      }
+    }
+
+    if (actor.role === Role.PSYCHOLOGIST) {
+      const psychologist = await prisma.psychologist.findUnique({ where: { userId: actor.userId } });
+      const isAssigned = Boolean(psychologist && report.assignments.some((assignment) => assignment.psychologistId === psychologist.id));
+      if (!isAssigned) {
+        throw new Error('Report is not assigned to this psychologist');
+      }
+    }
+
     return prisma.report.update({
       where: { id: reportId },
       data: { status },

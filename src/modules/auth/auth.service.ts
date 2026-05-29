@@ -5,6 +5,7 @@ import { prisma } from '../../shared/prisma.js';
 import { createTokenId, hashToken, signAccessToken, signRefreshToken, verifyRefreshToken } from '../../core/auth/jwt.utils.js';
 import { config } from '../../config/index.js';
 import { z } from 'zod';
+import { AbuseDetectionService } from '../../shared/services/abuse-detection.service.js';
 
 export const loginSchema = z.object({
   email: z.string().email(),
@@ -30,6 +31,11 @@ export const activateAccountSchema = z.object({
 });
 
 type PublicUser = Pick<User, 'id' | 'email' | 'role' | 'isActive' | 'mustChangePassword'>;
+type SessionMetadata = {
+  ipAddress?: string;
+  userAgent?: string;
+  deviceName?: string;
+};
 
 const refreshTokenLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 const oneHourMs = 60 * 60 * 1000;
@@ -58,7 +64,7 @@ export class AuthService {
     });
   }
 
-  private async createRefreshSession(user: { id: string; role: Role }) {
+  private async createRefreshSession(user: { id: string; role: Role }, metadata: SessionMetadata = {}) {
     const tokenId = createTokenId();
     const refreshToken = signRefreshToken({ userId: user.id, role: user.role, tokenId });
 
@@ -68,6 +74,10 @@ export class AuthService {
         purpose: AuthTokenPurpose.REFRESH,
         tokenHash: hashToken(refreshToken),
         expiresAt: new Date(Date.now() + refreshTokenLifetimeMs),
+        ipAddress: metadata.ipAddress,
+        userAgent: metadata.userAgent,
+        deviceName: metadata.deviceName,
+        lastUsedAt: new Date(),
       },
     });
 
@@ -104,12 +114,19 @@ export class AuthService {
     return rawToken;
   }
 
-  async login(data: z.infer<typeof loginSchema>) {
+  async login(data: z.infer<typeof loginSchema>, metadata: SessionMetadata = {}) {
     const user = await prisma.user.findUnique({
       where: { email: data.email },
     });
 
     if (!user || !(await argon2.verify(user.passwordHash, data.password))) {
+      await AbuseDetectionService.recordLoginFailure({
+        userId: user?.id,
+        resource: '/auth/login',
+        ipAddress: metadata.ipAddress,
+        userAgent: metadata.userAgent,
+        payload: { email: data.email },
+      });
       throw new Error('Invalid credentials');
     }
 
@@ -124,7 +141,7 @@ export class AuthService {
 
     const payload = { userId: user.id, role: user.role };
     const accessToken = signAccessToken(payload);
-    const refreshToken = await this.createRefreshSession(user);
+    const refreshToken = await this.createRefreshSession(user, metadata);
     const sessionUser = await this.getPublicUser(user.id);
 
     if (!sessionUser) {
@@ -134,7 +151,7 @@ export class AuthService {
     return { user: sessionUser, accessToken, refreshToken };
   }
 
-  async refresh(refreshToken: string) {
+  async refresh(refreshToken: string, metadata: SessionMetadata = {}) {
     const payload = verifyRefreshToken(refreshToken);
     const tokenHash = hashToken(refreshToken);
 
@@ -142,13 +159,22 @@ export class AuthService {
       where: { tokenHash },
     });
 
-    if (
-      !storedToken ||
-      storedToken.purpose !== AuthTokenPurpose.REFRESH ||
-      storedToken.revokedAt ||
-      storedToken.usedAt ||
-      storedToken.expiresAt < new Date()
-    ) {
+    if (!storedToken || storedToken.purpose !== AuthTokenPurpose.REFRESH) {
+      throw new Error('Invalid refresh token');
+    }
+
+    if (storedToken.revokedAt || storedToken.usedAt) {
+      await AbuseDetectionService.recordRefreshTokenReuse({
+        userId: storedToken.userId,
+        resource: '/auth/refresh',
+        ipAddress: metadata.ipAddress,
+        userAgent: metadata.userAgent,
+        payload: { tokenId: storedToken.id, revokedAt: storedToken.revokedAt, usedAt: storedToken.usedAt },
+      });
+      throw new Error('Invalid refresh token');
+    }
+
+    if (storedToken.expiresAt < new Date()) {
       throw new Error('Invalid refresh token');
     }
 
@@ -160,7 +186,13 @@ export class AuthService {
     const rotatedRefreshToken = await prisma.$transaction(async (tx) => {
       await tx.authToken.update({
         where: { tokenHash },
-        data: { revokedAt: new Date(), usedAt: new Date() },
+        data: {
+          revokedAt: new Date(),
+          usedAt: new Date(),
+          lastUsedAt: new Date(),
+          ipAddress: metadata.ipAddress ?? storedToken.ipAddress,
+          userAgent: metadata.userAgent ?? storedToken.userAgent,
+        },
       });
 
       const newTokenId = createTokenId();
@@ -172,6 +204,10 @@ export class AuthService {
           purpose: AuthTokenPurpose.REFRESH,
           tokenHash: hashToken(newRefreshToken),
           expiresAt: new Date(Date.now() + refreshTokenLifetimeMs),
+          ipAddress: metadata.ipAddress ?? storedToken.ipAddress,
+          userAgent: metadata.userAgent ?? storedToken.userAgent,
+          deviceName: storedToken.deviceName,
+          lastUsedAt: new Date(),
         },
       });
 
@@ -191,6 +227,47 @@ export class AuthService {
     if (refreshToken) {
       await this.revokeRefreshToken(refreshToken);
     }
+  }
+
+  async listSessions(userId: string) {
+    return prisma.authToken.findMany({
+      where: {
+        userId,
+        purpose: AuthTokenPurpose.REFRESH,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      select: {
+        id: true,
+        ipAddress: true,
+        userAgent: true,
+        deviceName: true,
+        lastUsedAt: true,
+        createdAt: true,
+        expiresAt: true,
+      },
+      orderBy: { lastUsedAt: 'desc' },
+    });
+  }
+
+  async revokeSession(userId: string, sessionId: string) {
+    const updated = await prisma.authToken.updateMany({
+      where: {
+        id: sessionId,
+        userId,
+        purpose: AuthTokenPurpose.REFRESH,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: new Date(),
+      },
+    });
+
+    if (updated.count === 0) {
+      throw new Error('Session not found');
+    }
+
+    return updated;
   }
 
   async requestPasswordReset(data: z.infer<typeof requestPasswordResetSchema>) {

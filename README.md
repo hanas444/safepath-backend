@@ -51,6 +51,10 @@ docker compose up --build
 ## Notes
 
 - Refresh tokens are stored as hashed sessions in PostgreSQL.
+- Refresh-token sessions can be listed and revoked per device/session.
+- JWT and AES keys support comma-separated rotation values; the first key is used for new tokens/encryption and older keys are accepted for verification/decryption.
+- Retention cleanup is available to super admins at `POST /maintenance/retention/run`.
+- Import uploads are validated by file signature and can be scanned by an external engine with `UPLOAD_SCAN_COMMAND`.
 - Redis is used for rate limiting.
 - Imported accounts receive activation tokens and start inactive.
 - The API is intentionally backend-only.

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { AuthService, activateAccountSchema, loginSchema, refreshSchema, requestPasswordResetSchema, resetPasswordSchema } from './auth.service.js';
+import { AuthRequest } from '../../middleware/auth.middleware.js';
 
 const authService = new AuthService();
 
@@ -15,7 +16,11 @@ export class AuthController {
   async login(req: Request, res: Response) {
     try {
       const validatedData = loginSchema.parse(req.body);
-      const { user, accessToken, refreshToken } = await authService.login(validatedData);
+      const { user, accessToken, refreshToken } = await authService.login(validatedData, {
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+        deviceName: req.body.deviceName,
+      });
 
       res.cookie('refreshToken', refreshToken, refreshCookieOptions);
 
@@ -39,7 +44,10 @@ export class AuthController {
         refreshToken: req.cookies?.refreshToken ?? req.body.refreshToken,
       });
 
-      const session = await authService.refresh(validatedData.refreshToken);
+      const session = await authService.refresh(validatedData.refreshToken, {
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      });
       res.cookie('refreshToken', session.refreshToken, refreshCookieOptions);
 
       res.status(200).json({
@@ -60,6 +68,28 @@ export class AuthController {
     } finally {
       res.clearCookie('refreshToken', refreshCookieOptions);
       res.status(200).json({ message: 'Logged out successfully' });
+    }
+  }
+
+  async listSessions(req: AuthRequest, res: Response) {
+    if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
+
+    try {
+      const sessions = await authService.listSessions(req.user.userId);
+      res.status(200).json(sessions);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  }
+
+  async revokeSession(req: AuthRequest, res: Response) {
+    if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
+
+    try {
+      await authService.revokeSession(req.user.userId, req.params.id as string);
+      res.status(200).json({ message: 'Session revoked successfully' });
+    } catch (error: any) {
+      res.status(404).json({ message: error.message });
     }
   }
 

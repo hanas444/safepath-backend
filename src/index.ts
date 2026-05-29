@@ -11,6 +11,7 @@ import userRoutes from './modules/users/user.routes.js';
 import reportRoutes from './modules/reports/report.routes.js';
 import appointmentRoutes from './modules/appointments/appointment.routes.js';
 import notificationRoutes from './modules/notifications/notification.routes.js';
+import maintenanceRoutes from './modules/maintenance/maintenance.routes.js';
 
 const app = express();
 
@@ -34,6 +35,7 @@ app.use('/users', userRoutes);
 app.use('/reports', reportRoutes);
 app.use('/appointments', appointmentRoutes);
 app.use('/notifications', notificationRoutes);
+app.use('/maintenance', maintenanceRoutes);
 
 // Health Check
 app.get('/health', (req, res) => {

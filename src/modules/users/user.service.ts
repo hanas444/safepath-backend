@@ -1,4 +1,6 @@
 import { prisma } from '../../shared/prisma.js';
+import { Role } from '@prisma/client';
+import { TenantService } from '../../shared/services/tenant.service.js';
 
 export class UserService {
   async getAllUsers(filters: any) {
@@ -8,16 +10,7 @@ export class UserService {
       where: {
         role,
         isActive,
-        ...(schoolId
-          ? {
-              OR: [
-                { schoolAdmin: { schoolId } },
-                { student: { schoolId } },
-                { mentor: { schoolId } },
-                { psychologist: { schoolId } },
-              ],
-            }
-          : {}),
+        ...(schoolId ? TenantService.userSchoolWhere(schoolId) : {}),
       },
       select: {
         id: true,
@@ -32,7 +25,22 @@ export class UserService {
     });
   }
 
-  async updateUserStatus(id: string, isActive: boolean) {
+  async updateUserStatus(id: string, isActive: boolean, actor: { userId: string; role: Role }) {
+    if (actor.role === Role.SCHOOL_ADMIN) {
+      const schoolId = await TenantService.requireUserSchoolId(actor.userId, actor.role);
+      const target = await prisma.user.findFirst({
+        where: {
+          id,
+          ...TenantService.userSchoolWhere(schoolId),
+        },
+        select: { id: true },
+      });
+
+      if (!target) {
+        throw new Error('User not found in your school scope');
+      }
+    }
+
     return prisma.user.update({
       where: { id },
       data: { isActive },

@@ -56,6 +56,7 @@ model School {
   mentors       Mentor[]
   psychologists Psychologist[]
   reports       Report[]
+  reportAssignments ReportAssignment[]
   appointments  Appointment[]
 
   @@index([isActive])
@@ -190,6 +191,7 @@ model Report {
   updatedAt   DateTime      @updatedAt
   assignments ReportAssignment[]
 
+  @@unique([id, schoolId])
   @@index([schoolId, status])
   @@index([studentId])
 }
@@ -197,14 +199,17 @@ model Report {
 model ReportAssignment {
   id              String       @id @default(uuid())
   reportId        String
+  schoolId        String
   psychologistId  String
   assignedByUserId String?
-  report          Report       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  school          School       @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  report          Report       @relation(fields: [reportId, schoolId], references: [id, schoolId], onDelete: Cascade)
   psychologist    Psychologist @relation(fields: [psychologistId], references: [id], onDelete: Restrict)
   assignedBy      User?        @relation("ReportAssignedBy", fields: [assignedByUserId], references: [id], onDelete: SetNull)
   assignedAt      DateTime     @default(now())
 
   @@unique([reportId, psychologistId])
+  @@index([schoolId])
   @@index([psychologistId])
 }
 
@@ -265,9 +270,14 @@ model AuthToken {
   expiresAt  DateTime
   usedAt     DateTime?
   revokedAt  DateTime?
+  ipAddress  String?
+  userAgent  String?
+  deviceName String?
+  lastUsedAt DateTime?
   metadata   Json?
   createdAt  DateTime         @default(now())
 
   @@index([userId, purpose])
   @@index([expiresAt])
+  @@index([userId, purpose, revokedAt])
 }

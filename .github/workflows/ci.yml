@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: safepath
+          POSTGRES_PASSWORD: safepath
+          POSTGRES_DB: safepath
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U safepath -d safepath"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+
+    env:
+      PORT: 3000
+      NODE_ENV: test
+      DATABASE_URL: postgresql://safepath:safepath@localhost:5432/safepath?schema=public
+      JWT_ACCESS_SECRET: ci_access_secret_value_32_bytes_min
+      JWT_REFRESH_SECRET: ci_refresh_secret_value_32_bytes_min
+      AES_KEY: ci_32_byte_aes_secret_value_0000
+      REDIS_URL: redis://localhost:6379
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run prisma:generate
+      - run: npm test
+      - run: npm run build
